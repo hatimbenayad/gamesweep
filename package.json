@@ -1,7 +1,7 @@
 {
   "name": "gamesweep",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "css:build": "tailwindcss -i tailwind.css -o assets/tailwind.css --minify",

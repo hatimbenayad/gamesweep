@@ -102,6 +102,7 @@ pub fn category_label(category: &CleanCategory) -> &'static str {
         CleanCategory::LeftoverMod => "Leftover Mods",
         CleanCategory::DeadShaderCache => "Dead Shader Caches",
         CleanCategory::OrphanedCompatdata => "Orphaned Compatdata",
+        CleanCategory::Redistributable => "Redistributables",
     }
 }
 
@@ -111,6 +112,7 @@ pub fn category_short_label(category: &CleanCategory) -> &'static str {
         CleanCategory::LeftoverMod => "Leftover Mods",
         CleanCategory::DeadShaderCache => "Shader Caches",
         CleanCategory::OrphanedCompatdata => "Compatdata",
+        CleanCategory::Redistributable => "Redistributables",
     }
 }
 
@@ -120,6 +122,7 @@ pub fn category_accent_hex(category: &CleanCategory) -> &'static str {
         CleanCategory::LeftoverMod => "#8b5cf6",
         CleanCategory::DeadShaderCache => "#06b6d4",
         CleanCategory::OrphanedCompatdata => "#10b981",
+        CleanCategory::Redistributable => "#f43f5e",
     }
 }
 
@@ -129,6 +132,7 @@ pub fn category_badge_class(category: &CleanCategory) -> &'static str {
         CleanCategory::LeftoverMod => "border-violet-500/30 bg-violet-500/10 text-violet-300",
         CleanCategory::DeadShaderCache => "border-cyan-500/30 bg-cyan-500/10 text-cyan-300",
         CleanCategory::OrphanedCompatdata => "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+        CleanCategory::Redistributable => "border-rose-500/30 bg-rose-500/10 text-rose-300",
     }
 }
 
@@ -138,6 +142,7 @@ pub fn category_dot_class(category: &CleanCategory) -> &'static str {
         CleanCategory::LeftoverMod => "bg-violet-500",
         CleanCategory::DeadShaderCache => "bg-cyan-500",
         CleanCategory::OrphanedCompatdata => "bg-emerald-500",
+        CleanCategory::Redistributable => "bg-rose-500",
     }
 }
 
@@ -147,6 +152,7 @@ pub fn category_progress_class(category: &CleanCategory) -> &'static str {
         CleanCategory::LeftoverMod => "bg-violet-500",
         CleanCategory::DeadShaderCache => "bg-cyan-500",
         CleanCategory::OrphanedCompatdata => "bg-emerald-500",
+        CleanCategory::Redistributable => "bg-rose-500",
     }
 }
 
@@ -164,6 +170,9 @@ pub fn category_tile_class(category: &CleanCategory) -> &'static str {
         CleanCategory::OrphanedCompatdata => {
             "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-100"
         }
+        CleanCategory::Redistributable => {
+            "bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/35 text-rose-100"
+        }
     }
 }
 
@@ -173,6 +182,7 @@ pub fn category_tab_value(category: &CleanCategory) -> &'static str {
         CleanCategory::LeftoverMod => "mods",
         CleanCategory::DeadShaderCache => "shaders",
         CleanCategory::OrphanedCompatdata => "compatdata",
+        CleanCategory::Redistributable => "redist",
     }
 }
 
@@ -182,6 +192,7 @@ pub fn category_for_tab(tab: &str) -> Option<CleanCategory> {
         "mods" => Some(CleanCategory::LeftoverMod),
         "shaders" => Some(CleanCategory::DeadShaderCache),
         "compatdata" => Some(CleanCategory::OrphanedCompatdata),
+        "redist" => Some(CleanCategory::Redistributable),
         _ => None,
     }
 }
@@ -191,6 +202,12 @@ pub fn launcher_label(kind: &LauncherKind) -> &'static str {
         LauncherKind::Steam => "Steam",
         LauncherKind::Epic => "Epic",
         LauncherKind::Gog => "GOG",
+        LauncherKind::DodiRepacks => "DODI-Repacks",
+        LauncherKind::FitGirl => "FitGirl",
+        LauncherKind::Xbox => "Xbox",
+        LauncherKind::Ea => "EA App",
+        LauncherKind::Ubisoft => "Ubisoft",
+        LauncherKind::BattleNet => "Battle.net",
         LauncherKind::Custom => "Custom",
     }
 }

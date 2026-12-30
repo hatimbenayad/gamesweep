@@ -82,12 +82,13 @@ fn sort_candidates(list: &mut [CandidateItem], mode: SortMode) {
     }
 }
 
-const TAB_DEFS: [(&str, &str); 5] = [
+const TAB_DEFS: [(&str, &str); 6] = [
     ("all", "All"),
     ("games", "Orphaned Games"),
     ("mods", "Leftover Mods"),
     ("shaders", "Shader Caches"),
     ("compatdata", "Compatdata"),
+    ("redist", "Redistributables"),
 ];
 
 #[component]
@@ -106,6 +107,7 @@ pub fn CandidateList(
     let mut expanded_ids = use_signal(Vec::<String>::new);
     let mut highlighted_id = use_signal(|| None::<String>);
     let mut last_reveal_nonce = use_signal(|| 0u64);
+    let mut focused_index = use_signal(|| None::<usize>);
 
     if let Some((ref id, nonce)) = reveal_request {
         if nonce != *last_reveal_nonce.peek() {
@@ -276,29 +278,100 @@ pub fn CandidateList(
                         }
                     }
                 } else {
-                    TableWrapper { class: "max-h-[440px] overflow-auto",
-                        Table {
-                            TableHeader { class: "sticky top-0 z-10 [&_th]:bg-card [&_tr]:bg-card",
-                                TableRow {
-                                    TableHead { class: "w-10" }
-                                    TableHead { "Candidate" }
-                                    TableHead { "Category" }
-                                    TableHead { "Launcher" }
-                                    TableHead { class: "text-right", "Size" }
-                                    TableHead { "Modified" }
-                                    TableHead { class: "text-right", "Save Shield" }
-                                }
-                            }
-                            TableBody {
-                                for item in filtered.iter() {
-                                    {
-                                        let id = item.id.clone();
-                                        let locked = is_item_locked(item, &unlocked_ids);
-                                        let has_saves = candidate_has_save_files(item);
-                                        let is_unlocked = unlocked_ids.iter().any(|u| u == &id);
-                                        let is_selected = !locked && selected_ids.iter().any(|s| s == &id);
-                                        let is_expanded = expanded_ids.read().iter().any(|e| e == &id);
-                                        let is_highlighted = highlighted_id.read().as_deref() == Some(id.as_str());
+                    {
+                        let nav_items = filtered.clone();
+                        let nav_selected = selected_ids.clone();
+                        let nav_unlocked = unlocked_ids.clone();
+                        rsx! {
+                            div {
+                                tabindex: 0,
+                                class: "outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-lg",
+                                onkeydown: move |event: KeyboardEvent| {
+                                    if nav_items.is_empty() {
+                                        return;
+                                    }
+                                    match event.key() {
+                                        Key::ArrowDown => {
+                                            event.prevent_default();
+                                            let next = (*focused_index.peek())
+                                                .map(|i| (i + 1).min(nav_items.len() - 1))
+                                                .unwrap_or(0);
+                                            focused_index.set(Some(next));
+                                            let dom_id = format!("candidate-{}", nav_items[next].id);
+                                            let js_id = serde_json::to_string(&dom_id).unwrap_or_default();
+                                            document::eval(&format!(
+                                                "document.getElementById({js_id})?.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }});"
+                                            ));
+                                        }
+                                        Key::ArrowUp => {
+                                            event.prevent_default();
+                                            let next = (*focused_index.peek())
+                                                .map(|i| i.saturating_sub(1))
+                                                .unwrap_or(0);
+                                            focused_index.set(Some(next));
+                                            let dom_id = format!("candidate-{}", nav_items[next].id);
+                                            let js_id = serde_json::to_string(&dom_id).unwrap_or_default();
+                                            document::eval(&format!(
+                                                "document.getElementById({js_id})?.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }});"
+                                            ));
+                                        }
+                                        Key::Character(ref ch) if ch == " " => {
+                                            if let Some(idx) = *focused_index.peek() {
+                                                if let Some(item) = nav_items.get(idx) {
+                                                    event.prevent_default();
+                                                    if !is_item_locked(item, &nav_unlocked) {
+                                                        let mut next = nav_selected.clone();
+                                                        if let Some(pos) = next.iter().position(|s| s == &item.id) {
+                                                            next.remove(pos);
+                                                        } else {
+                                                            next.push(item.id.clone());
+                                                        }
+                                                        on_selected_ids_change.call(next);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Key::Enter => {
+                                            if let Some(idx) = *focused_index.peek() {
+                                                if let Some(item) = nav_items.get(idx) {
+                                                    event.prevent_default();
+                                                    let mut next = expanded_ids.peek().clone();
+                                                    if let Some(pos) = next.iter().position(|e| e == &item.id) {
+                                                        next.remove(pos);
+                                                    } else {
+                                                        next.push(item.id.clone());
+                                                    }
+                                                    expanded_ids.set(next);
+                                                }
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                },
+                                TableWrapper { class: "max-h-[440px] overflow-auto",
+                                    Table {
+                                        TableHeader { class: "sticky top-0 z-10 [&_th]:bg-card [&_tr]:bg-card",
+                                            TableRow {
+                                                TableHead { class: "w-10" }
+                                                TableHead { "Candidate" }
+                                                TableHead { "Category" }
+                                                TableHead { "Launcher" }
+                                                TableHead { class: "text-right", "Size" }
+                                                TableHead { "Modified" }
+                                                TableHead { class: "text-right", "Save Shield" }
+                                            }
+                                        }
+                                        TableBody {
+                                            for (row_idx, item) in filtered.iter().enumerate() {
+                                                {
+                                                    let id = item.id.clone();
+                                                    let locked = is_item_locked(item, &unlocked_ids);
+                                                    let has_saves = candidate_has_save_files(item);
+                                                    let is_unlocked = unlocked_ids.iter().any(|u| u == &id);
+                                                    let is_selected = !locked && selected_ids.iter().any(|s| s == &id);
+                                                    let is_expanded = expanded_ids.read().iter().any(|e| e == &id);
+                                                    let is_highlighted = highlighted_id.read().as_deref() == Some(id.as_str());
+                                                    let is_kb_focused = *focused_index.read() == Some(row_idx);
 
                                         let chevron_id = id.clone();
                                         let checkbox_id = id.clone();
@@ -311,7 +384,9 @@ pub fn CandidateList(
                                         let detail_selected_snapshot = selected_ids.clone();
                                         let detail_unlocked_snapshot = unlocked_ids.clone();
 
-                                        let main_row_class = if is_highlighted {
+                                        let main_row_class = if is_kb_focused {
+                                            "ring-1 ring-inset ring-primary/60 bg-accent/35"
+                                        } else if is_highlighted {
                                             "bg-amber-500/10 hover:bg-amber-500/15"
                                         } else if locked {
                                             "bg-amber-500/[0.03]"
@@ -521,6 +596,9 @@ pub fn CandidateList(
                             }
                         }
                     }
+                            }
+                        }
+                    }
                 }
 
                 div { class: "flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground",
@@ -529,8 +607,11 @@ pub fn CandidateList(
                             span { key: "{tab_val}", "{tab_label}: {tab_counts(tab_val)}" }
                         }
                     }
-                    span { class: "mono-num",
-                        "Unlocked safe in view: {safe_filtered_ids.len()}"
+                    div { class: "flex flex-wrap items-center gap-3",
+                        span { class: "text-muted-foreground/80", "↑/↓ Navigate · Space Select · Enter Details" }
+                        span { class: "mono-num",
+                            "Unlocked safe in view: {safe_filtered_ids.len()}"
+                        }
                     }
                 }
             }

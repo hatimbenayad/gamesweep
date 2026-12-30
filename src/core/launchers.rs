@@ -23,6 +23,12 @@ pub struct GogInstall {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UninstallEntry {
+    pub display_name: String,
+    pub install_location: PathBuf,
+}
+
 pub fn discover_steam_libraries() -> (Vec<PathBuf>, Vec<SteamLibrary>) {
     let roots = steam_root_candidates()
         .into_iter()
@@ -484,6 +490,455 @@ pub fn build_gog_detected(roots: &[PathBuf], installs: &[GogInstall]) -> Detecte
     }
 }
 
+const DODI_SKIP_FOLDERS: &[&str] = &[
+    "_redist",
+    "_commonredist",
+    "directx",
+    "directxredist",
+    "launcher",
+    ".egstore",
+    "!downloads",
+];
+
+pub fn dodi_root_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if cfg!(windows) {
+        if let Ok(pfx86) = std::env::var("ProgramFiles(x86)") {
+            candidates.push(PathBuf::from(pfx86).join("DODI-Repacks"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            candidates.push(PathBuf::from(pf).join("DODI-Repacks"));
+        }
+        candidates.push(PathBuf::from(r"C:\Program Files (x86)\DODI-Repacks"));
+        candidates.push(PathBuf::from(r"C:\Program Files\DODI-Repacks"));
+        for drive in 'C'..='Z' {
+            let root = PathBuf::from(format!("{drive}:\\"));
+            candidates.push(root.join("DODI-Repacks"));
+            candidates.push(root.join(r"Games\DODI-Repacks"));
+        }
+    } else if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("DODI-Repacks"));
+        candidates.push(home.join("Games/DODI-Repacks"));
+        candidates.push(home.join(".wine/drive_c/Program Files (x86)/DODI-Repacks"));
+    }
+
+    dedup_paths(candidates)
+}
+
+pub fn is_dodi_runtime_folder(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    DODI_SKIP_FOLDERS.contains(&lower.as_str())
+}
+
+pub fn discover_dodi_installs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let detected_roots = dedup_paths(
+        candidate_roots
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect(),
+    );
+    let mut game_dirs = Vec::new();
+    for root in &detected_roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if is_dodi_runtime_folder(name) {
+                continue;
+            }
+            game_dirs.push(path);
+        }
+    }
+    (detected_roots, dedup_paths(game_dirs))
+}
+
+pub fn discover_dodi_installs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_dodi_installs_in(&dodi_root_candidates())
+}
+
+pub fn build_dodi_detected(roots: &[PathBuf], game_dirs: &[PathBuf]) -> DetectedLauncher {
+    build_generic_detected(LauncherKind::DodiRepacks, "DODI-Repacks", roots, game_dirs.len())
+}
+
+fn build_generic_detected(
+    kind: LauncherKind,
+    label: &str,
+    roots: &[PathBuf],
+    installed_count: usize,
+) -> DetectedLauncher {
+    DetectedLauncher {
+        kind,
+        label: label.to_string(),
+        root_path: roots
+            .first()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        library_paths: roots
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect(),
+        installed_count,
+        detected: !roots.is_empty(),
+    }
+}
+
+fn discover_game_subdirs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let detected_roots = dedup_paths(
+        candidate_roots
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect(),
+    );
+    let mut game_dirs = Vec::new();
+    for root in &detected_roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if is_dodi_runtime_folder(name) {
+                continue;
+            }
+            game_dirs.push(path);
+        }
+    }
+    (detected_roots, dedup_paths(game_dirs))
+}
+
+pub fn fitgirl_root_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        for key in ["ProgramFiles(x86)", "ProgramFiles"] {
+            if let Ok(base) = std::env::var(key) {
+                candidates.push(PathBuf::from(&base).join("FitGirl Repacks"));
+                candidates.push(PathBuf::from(&base).join("FitGirl-Repacks"));
+            }
+        }
+        candidates.push(PathBuf::from(r"C:\Program Files (x86)\FitGirl Repacks"));
+        candidates.push(PathBuf::from(r"C:\Program Files\FitGirl Repacks"));
+        for drive in 'C'..='Z' {
+            let root = PathBuf::from(format!("{drive}:\\"));
+            candidates.push(root.join("FitGirl Repacks"));
+            candidates.push(root.join("FitGirl-Repacks"));
+            candidates.push(root.join(r"Games\FitGirl Repacks"));
+            candidates.push(root.join(r"Games\FitGirl-Repacks"));
+        }
+    } else if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("FitGirl Repacks"));
+        candidates.push(home.join("Games/FitGirl Repacks"));
+        candidates.push(home.join(".wine/drive_c/Program Files (x86)/FitGirl Repacks"));
+    }
+    dedup_paths(candidates)
+}
+
+pub fn discover_fitgirl_installs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_game_subdirs_in(candidate_roots)
+}
+
+pub fn discover_fitgirl_installs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_fitgirl_installs_in(&fitgirl_root_candidates())
+}
+
+pub fn build_fitgirl_detected(roots: &[PathBuf], game_dirs: &[PathBuf]) -> DetectedLauncher {
+    build_generic_detected(LauncherKind::FitGirl, "FitGirl Repacks", roots, game_dirs.len())
+}
+
+pub fn xbox_root_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        for drive in 'C'..='Z' {
+            candidates.push(PathBuf::from(format!(r"{drive}:\XboxGames")));
+        }
+    }
+    dedup_paths(candidates)
+}
+
+pub fn discover_xbox_installs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let detected_roots = dedup_paths(
+        candidate_roots
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect(),
+    );
+    let mut installed_dirs = Vec::new();
+    for root in &detected_roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let has_xbox_marker = path.join("Content").join("MicrosoftGame.config").is_file()
+                || path.join("MicrosoftGame.config").is_file()
+                || path.join(".gamingroot").is_file();
+            if has_xbox_marker {
+                installed_dirs.push(path);
+            }
+        }
+    }
+    (detected_roots, dedup_paths(installed_dirs))
+}
+
+pub fn discover_xbox_installs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_xbox_installs_in(&xbox_root_candidates())
+}
+
+pub fn build_xbox_detected(roots: &[PathBuf], installed: &[PathBuf]) -> DetectedLauncher {
+    build_generic_detected(LauncherKind::Xbox, "Xbox / Game Pass", roots, installed.len())
+}
+
+pub fn ea_root_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            candidates.push(PathBuf::from(pf).join("EA Games"));
+        }
+        if let Ok(pfx86) = std::env::var("ProgramFiles(x86)") {
+            candidates.push(PathBuf::from(pfx86).join("Origin Games"));
+        }
+        for drive in 'C'..='Z' {
+            let root = PathBuf::from(format!("{drive}:\\"));
+            candidates.push(root.join("EA Games"));
+            candidates.push(root.join("Origin Games"));
+        }
+    }
+    dedup_paths(candidates)
+}
+
+pub fn discover_ea_installs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_game_subdirs_in(candidate_roots)
+}
+
+pub fn discover_ea_installs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_ea_installs_in(&ea_root_candidates())
+}
+
+pub fn build_ea_detected(roots: &[PathBuf], game_dirs: &[PathBuf]) -> DetectedLauncher {
+    build_generic_detected(LauncherKind::Ea, "EA App", roots, game_dirs.len())
+}
+
+pub fn ubisoft_root_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        for key in ["ProgramFiles(x86)", "ProgramFiles"] {
+            if let Ok(base) = std::env::var(key) {
+                candidates.push(PathBuf::from(base).join(r"Ubisoft\Ubisoft Game Launcher\games"));
+            }
+        }
+        for drive in 'C'..='Z' {
+            candidates.push(PathBuf::from(format!(
+                r"{drive}:\Ubisoft Game Launcher\games"
+            )));
+        }
+    }
+    dedup_paths(candidates)
+}
+
+pub fn discover_ubisoft_installs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_game_subdirs_in(candidate_roots)
+}
+
+pub fn discover_ubisoft_installs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_ubisoft_installs_in(&ubisoft_root_candidates())
+}
+
+pub fn build_ubisoft_detected(roots: &[PathBuf], game_dirs: &[PathBuf]) -> DetectedLauncher {
+    build_generic_detected(LauncherKind::Ubisoft, "Ubisoft Connect", roots, game_dirs.len())
+}
+
+pub fn battlenet_root_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        for drive in 'C'..='Z' {
+            let root = PathBuf::from(format!("{drive}:\\"));
+            candidates.push(root.join("Battle.net"));
+            candidates.push(root.join(r"Games\Battle.net"));
+        }
+    }
+    dedup_paths(candidates)
+}
+
+pub fn discover_battlenet_installs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_game_subdirs_in(candidate_roots)
+}
+
+pub fn discover_battlenet_installs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_battlenet_installs_in(&battlenet_root_candidates())
+}
+
+pub fn build_battlenet_detected(roots: &[PathBuf], game_dirs: &[PathBuf]) -> DetectedLauncher {
+    build_generic_detected(LauncherKind::BattleNet, "Battle.net", roots, game_dirs.len())
+}
+
+pub fn parse_reg_uninstall_output(output: &str) -> Vec<UninstallEntry> {
+    let mut entries = Vec::new();
+    let mut current_name: Option<String> = None;
+    let mut current_install: Option<PathBuf> = None;
+    let mut current_uninstall_parent: Option<PathBuf> = None;
+
+    let flush = |entries: &mut Vec<UninstallEntry>,
+                 name: &mut Option<String>,
+                 install: &mut Option<PathBuf>,
+                 uninst_parent: &mut Option<PathBuf>| {
+        let loc = install.take().or_else(|| uninst_parent.take());
+        let display = name.take();
+        if let Some(loc) = loc {
+            if !loc.as_os_str().is_empty() {
+                let display_name = display.unwrap_or_else(|| {
+                    loc.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("Installed App")
+                        .to_string()
+                });
+                entries.push(UninstallEntry {
+                    display_name,
+                    install_location: normalize_path(&loc),
+                });
+            }
+        }
+    };
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            flush(
+                &mut entries,
+                &mut current_name,
+                &mut current_install,
+                &mut current_uninstall_parent,
+            );
+            continue;
+        }
+        if line.starts_with("HKEY_") {
+            flush(
+                &mut entries,
+                &mut current_name,
+                &mut current_install,
+                &mut current_uninstall_parent,
+            );
+            continue;
+        }
+        if let Some((key, val)) = parse_reg_value_line(line) {
+            if key.eq_ignore_ascii_case("DisplayName") && !val.is_empty() {
+                current_name = Some(val.to_string());
+            } else if key.eq_ignore_ascii_case("InstallLocation") && !val.is_empty() {
+                let cleaned = val.trim().trim_matches('"').trim();
+                if !cleaned.is_empty() {
+                    current_install = Some(PathBuf::from(cleaned));
+                }
+            } else if key.eq_ignore_ascii_case("UninstallString") && !val.is_empty() {
+                if let Some(exe_path) = extract_exe_path_from_uninstall_string(val) {
+                    if let Some(parent) = Path::new(&exe_path).parent() {
+                        if !parent.as_os_str().is_empty() {
+                            current_uninstall_parent = Some(parent.to_path_buf());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    flush(
+        &mut entries,
+        &mut current_name,
+        &mut current_install,
+        &mut current_uninstall_parent,
+    );
+
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    entries.retain(|e| {
+        let key = normalize_key(&e.install_location);
+        !key.is_empty() && seen.insert(key)
+    });
+    entries
+}
+
+fn parse_reg_value_line(line: &str) -> Option<(&str, &str)> {
+    for reg_type in ["REG_SZ", "REG_EXPAND_SZ"] {
+        if let Some(idx) = line.find(reg_type) {
+            let key = line[..idx].trim();
+            let val = line[idx + reg_type.len()..].trim();
+            if !key.is_empty() {
+                return Some((key, val));
+            }
+        }
+    }
+    None
+}
+
+fn extract_exe_path_from_uninstall_string(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let candidate = rest[..end].trim();
+        if candidate.to_ascii_lowercase().ends_with(".exe") {
+            return Some(candidate.to_string());
+        }
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(idx) = lower.find(".exe") {
+        return Some(trimmed[..idx + 4].trim().to_string());
+    }
+    None
+}
+
+#[cfg(windows)]
+pub fn discover_windows_uninstall_entries() -> Vec<UninstallEntry> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const KEYS: &[&str] = &[
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    ];
+
+    let mut all = Vec::new();
+    for key in KEYS {
+        let output = Command::new("reg")
+            .args(["query", key, "/s"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        if let Ok(out) = output {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                all.extend(parse_reg_uninstall_output(&text));
+            }
+        }
+    }
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    all.retain(|e| {
+        let key = normalize_key(&e.install_location);
+        !key.is_empty() && seen.insert(key)
+    });
+    all
+}
+
+#[cfg(not(windows))]
+pub fn discover_windows_uninstall_entries() -> Vec<UninstallEntry> {
+    Vec::new()
+}
+
 pub fn normalize_path(path: &Path) -> PathBuf {
     // Normalize without requiring the path to exist; strip trailing separators.
     let s = path.to_string_lossy().to_string();
@@ -517,4 +972,93 @@ fn dedup_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn discover_dodi_installs_in_detects_games_and_skips_runtime_folders() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("DODI-Repacks");
+        let game = root.join("Split Fiction");
+        let redist = root.join("_Redist");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&redist).unwrap();
+        let missing = tmp.path().join("Missing");
+
+        let (roots, games) = discover_dodi_installs_in(&[root.clone(), root.clone(), missing]);
+        assert_eq!(roots, vec![normalize_path(&root)]);
+        assert_eq!(games, vec![normalize_path(&game)]);
+    }
+
+    #[test]
+    fn build_dodi_detected_reports_roots_and_game_count() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("DODI-Repacks");
+        let game = root.join("Split Fiction");
+        let detected = build_dodi_detected(std::slice::from_ref(&root), &[game]);
+        assert_eq!(detected.kind, LauncherKind::DodiRepacks);
+        assert_eq!(detected.label, "DODI-Repacks");
+        assert_eq!(detected.root_path, root.to_string_lossy().to_string());
+        assert_eq!(detected.library_paths, vec![root.to_string_lossy().to_string()]);
+        assert_eq!(detected.installed_count, 1);
+        assert!(detected.detected);
+
+        let empty = build_dodi_detected(&[], &[]);
+        assert!(!empty.detected);
+        assert_eq!(empty.installed_count, 0);
+        assert!(empty.root_path.is_empty());
+        assert!(empty.library_paths.is_empty());
+    }
+
+    #[test]
+    fn parse_reg_uninstall_output_extracts_install_location_and_uninstall_parent() {
+        let sample = r#"
+HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\SplitFiction_is1
+    DisplayName    REG_SZ    Split Fiction
+    InstallLocation    REG_SZ    C:\Program Files (x86)\DODI-Repacks\Split Fiction\
+
+HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FitGirlGame_is1
+    DisplayName    REG_SZ    Cyberpunk 2077
+    UninstallString    REG_SZ    "D:\FitGirl Repacks\Cyberpunk 2077\unins000.exe" /SILENT
+"#;
+        let entries = parse_reg_uninstall_output(sample);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].display_name, "Split Fiction");
+        assert_eq!(
+            entries[0].install_location,
+            PathBuf::from(r"C:\Program Files (x86)\DODI-Repacks\Split Fiction")
+        );
+        assert_eq!(entries[1].display_name, "Cyberpunk 2077");
+        assert_eq!(
+            entries[1].install_location,
+            PathBuf::from(r"D:\FitGirl Repacks\Cyberpunk 2077")
+        );
+    }
+
+    #[test]
+    fn discover_fitgirl_and_xbox_installs_in_work_with_tempdir() {
+        let tmp = TempDir::new().unwrap();
+        let fg_root = tmp.path().join("FitGirl Repacks");
+        let fg_game = fg_root.join("Hades II");
+        fs::create_dir_all(&fg_game).unwrap();
+
+        let (fg_roots, fg_games) = discover_fitgirl_installs_in(std::slice::from_ref(&fg_root));
+        assert_eq!(fg_roots, vec![normalize_path(&fg_root)]);
+        assert_eq!(fg_games, vec![normalize_path(&fg_game)]);
+
+        let xbox_root = tmp.path().join("XboxGames");
+        let xbox_game = xbox_root.join("Starfield");
+        fs::create_dir_all(xbox_game.join("Content")).unwrap();
+        fs::write(xbox_game.join("Content/MicrosoftGame.config"), "<Game/>").unwrap();
+        let xbox_orphan = xbox_root.join("OldXboxLeftover");
+        fs::create_dir_all(&xbox_orphan).unwrap();
+
+        let (x_roots, x_installed) = discover_xbox_installs_in(std::slice::from_ref(&xbox_root));
+        assert_eq!(x_roots, vec![normalize_path(&xbox_root)]);
+        assert_eq!(x_installed, vec![normalize_path(&xbox_game)]);
+    }
 }

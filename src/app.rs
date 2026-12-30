@@ -1,5 +1,8 @@
 use crate::components::candidate_list::CandidateList;
 use crate::components::confirm_dialog::ConfirmDialog;
+use crate::components::onboarding_dialog::{
+    mark_onboarding_completed, should_show_onboarding, OnboardingDialog,
+};
 use crate::components::quarantine_sheet::QuarantineSheet;
 use crate::components::treemap::StorageBreakdown;
 use crate::core::models::{
@@ -21,7 +24,7 @@ use crate::ui::card::{Card, CardAction, CardContent, CardHeader};
 use crate::ui::input::Input;
 use dioxus::prelude::*;
 use icons::{
-    ArchiveRestore, Check, FolderOpen, FolderSearch2, Gamepad2, HardDrive,
+    ArchiveRestore, Check, FolderOpen, FolderSearch2, Gamepad2, HardDrive, Info,
     LoaderCircle, Lock, OctagonAlert, Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Sparkles,
     Trash2, TriangleAlert, X,
 };
@@ -44,6 +47,7 @@ struct AppSignals {
     quarantine_loading: Signal<bool>,
     scanning: Signal<bool>,
     custom_folders: Signal<Vec<String>>,
+    include_gpu_caches: Signal<bool>,
     manual_rescan: Signal<u64>,
     scan_gen: Signal<u64>,
     selected_ids: Signal<Vec<String>>,
@@ -109,7 +113,7 @@ async fn refresh_quarantine_only(mut s: AppSignals) {
     }
 }
 
-async fn run_full_scan(folders: Vec<String>, mut s: AppSignals) {
+async fn run_full_scan(folders: Vec<String>, include_gpu_caches: bool, mut s: AppSignals) {
     let gen = s.scan_gen.peek().saturating_add(1);
     s.scan_gen.set(gen);
     s.scanning.set(true);
@@ -117,6 +121,7 @@ async fn run_full_scan(folders: Vec<String>, mut s: AppSignals) {
     let det_res = detect_launchers_async().await;
     let req = ScanRequest {
         custom_folders: folders,
+        include_gpu_caches: Some(include_gpu_caches),
         ..ScanRequest::default()
     };
     let scan_res = scan_storage_async(req).await;
@@ -323,6 +328,7 @@ pub fn App() -> Element {
         quarantine_loading: use_signal(|| true),
         scanning: use_signal(|| true),
         custom_folders: use_signal(Vec::new),
+        include_gpu_caches: use_signal(|| false),
         manual_rescan: use_signal(|| 0),
         scan_gen: use_signal(|| 0),
         selected_ids: use_signal(Vec::new),
@@ -343,18 +349,21 @@ pub fn App() -> Element {
 
     use_effect(move || {
         let folders = s.custom_folders.read().clone();
+        let include_gpu = *s.include_gpu_caches.read();
         let _manual_tick = *s.manual_rescan.read();
-        spawn(run_full_scan(folders, s));
+        spawn(run_full_scan(folders, include_gpu, s));
     });
 
     let mut show_paste = use_signal(|| false);
     let mut paste_value = use_signal(String::new);
+    let mut onboarding_open = use_signal(should_show_onboarding);
 
     let scanning = *s.scanning.read();
     let candidate_tab = s.candidate_tab.read().clone();
     let selected_ids = s.selected_ids.read().clone();
     let unlocked_ids = s.unlocked_ids.read().clone();
     let custom_folders = s.custom_folders.read().clone();
+    let include_gpu_caches = *s.include_gpu_caches.read();
     let clean_mode = s.clean_mode.read().clone();
     let confirm_open = *s.confirm_open.read();
     let cleaning = *s.cleaning.read();
@@ -407,7 +416,7 @@ pub fn App() -> Element {
     let (sel_num, sel_unit) = format_gb_parts(selected_bytes);
     let (reclaimed_now_num, reclaimed_now_unit) = format_gb_parts(*s.reclaimed_display.read());
 
-    // Launchers: always show Steam, Epic, GOG plus any additional detected kinds.
+    // Launchers: always show Steam, Epic, GOG, and DODI-Repacks plus any additional detected kinds.
     let merged_launchers: Vec<DetectedLauncher> = if launchers_list.is_empty() {
         summary_opt
             .as_ref()
@@ -420,9 +429,10 @@ pub fn App() -> Element {
         LauncherKind::Steam,
         LauncherKind::Epic,
         LauncherKind::Gog,
+        LauncherKind::DodiRepacks,
     ];
     for l in &merged_launchers {
-        if !launcher_order.contains(&l.kind) {
+        if l.detected && !launcher_order.contains(&l.kind) {
             launcher_order.push(l.kind.clone());
         }
     }
@@ -472,6 +482,14 @@ pub fn App() -> Element {
                     }
 
                     div { class: "flex items-center gap-2",
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Sm,
+                            title: Some("Open the quick-start guide".to_string()),
+                            onclick: move |_| onboarding_open.set(true),
+                            Info { class: Some("size-4".to_string()) }
+                            "Guide"
+                        }
                         Button {
                             variant: ButtonVariant::Outline,
                             size: ButtonSize::Default,
@@ -657,6 +675,18 @@ pub fn App() -> Element {
                             }
 
                             div { class: "ml-auto flex flex-wrap items-center gap-2",
+                                Button {
+                                    variant: if include_gpu_caches { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                    size: ButtonSize::Sm,
+                                    title: Some("Opt-in scan of NVIDIA/AMD shader caches and CrashDumps".to_string()),
+                                    onclick: move |_| {
+                                        let mut sig = s.include_gpu_caches;
+                                        let next = !*sig.peek();
+                                        sig.set(next);
+                                    },
+                                    Sparkles { class: Some("size-3.5".to_string()) }
+                                    if include_gpu_caches { "GPU & Crash Caches: On" } else { "GPU & Crash Caches: Off" }
+                                }
                                 Button {
                                     variant: ButtonVariant::Outline,
                                     size: ButtonSize::Sm,
@@ -1115,6 +1145,14 @@ pub fn App() -> Element {
                 },
                 on_purge: move |id: String| {
                     spawn(handle_purge(id, s));
+                },
+            }
+
+            OnboardingDialog {
+                open: onboarding_open(),
+                on_close: move |_| {
+                    mark_onboarding_completed();
+                    onboarding_open.set(false);
                 },
             }
         }
