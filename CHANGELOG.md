@@ -4,6 +4,16 @@ All notable changes to **GameSweep** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-30
+
+### Added
+- **Broader Launcher & Repack Support:** Auto-detection for **DODI-Repacks**, **FitGirl Repacks**, **Xbox / PC Game Pass (`XboxGames`)**, **EA App**, **Ubisoft Connect**, and **Battle.net**, with **Windows Uninstall Registry** cross-referencing so active registered installs stay unchecked by default.
+- **Opt-In GPU & Crash Caches:** Toggleable scanning for NVIDIA `DXCache`/`GLCache`, AMD `DxCache`, Windows `CrashDumps`, Unreal `DerivedDataCache`, and Linux `mesa_shader_cache`.
+- **Duplicate Redistributables:** New `Redistributables` category flagging redundant `_CommonRedist`, `_Redist`, `DirectX`, and `vcredist` subfolders inside game libraries without touching the parent game.
+- **First-Time Onboarding Guide:** Skippable 4-step walkthrough modal with persistent completion state (`onboarding.json`) and a **Guide** header button.
+- **Steam Deck / Keyboard Navigation:** Arrow-key (`↑/↓`), `Space` (select), and `Enter` (expand) navigation in `CandidateList`.
+- **GitHub Actions CI & Auto-Releases:** Automated Windows + Linux/SteamOS CI (`.github/workflows/ci.yml`) and `v*` tag release builds (`.github/workflows/release.yml`).
+
 ## [0.1.0] - 2026-12-30
 
 First public release of **GameSweep** — a 100% local-first visual storage and leftover cleaner for PC and SteamOS / Steam Deck gamers.
