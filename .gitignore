@@ -9,7 +9,8 @@ dist/
 dist-ssr/
 *.local
 
-# Rust / Tauri build artifacts
+# Rust build artifacts
+/target/
 src-tauri/target/
 src-tauri/WixTools/
 *.rs.bk
