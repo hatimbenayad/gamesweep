@@ -3,9 +3,10 @@
 > Visual storage & leftover cleaner for PC and Steam Deck. Safely find and reclaim gigabytes of orphaned game folders, leftover mods, dead shader caches, and abandoned Proton prefixes — without touching a single save file.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![Built with Tauri](https://img.shields.io/badge/Built%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
+[![Dioxus 0.7 Desktop](https://img.shields.io/badge/Dioxus-0.7%20Desktop-EB672B)](https://dioxuslabs.com/)
+[![Rust/UI](https://img.shields.io/badge/Rust%2FUI-Components-8b5cf6)](https://rust-ui.com/)
 [![Backend: Rust](https://img.shields.io/badge/Backend-Rust-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Frontend: React + TypeScript](https://img.shields.io/badge/Frontend-React%20%2B%20TypeScript-3178C6?logo=react&logoColor=white)](https://react.dev/)
+[![Tailwind CSS v4](https://img.shields.io/badge/Tailwind%20CSS-v4-38BDF8?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%C2%B7%20Linux%20%C2%B7%20SteamOS%20%2F%20Steam%20Deck-5c7cfa)](#supported-launchers--paths)
 
 ---
@@ -36,7 +37,7 @@
 GameSweep is built around one rule: **reclaim space without risking progress**.
 
 - **100% local-first.** No telemetry, no cloud APIs, no external runtime dependencies. Scans and cleanup run entirely on your machine.
-- **Save-File Shield.** Every candidate folder is inspected before cleanup. GameSweep looks for save extensions (`.sav`, `.ess`, `.skse`, `.sl2`, `.co2`, `.rpgsave`, `.save`, `.srm`, `.mcr`, `.dsv`), save directories (`saves/`, `savegames/`, `savedata/`, `save_data/`, `saved/`, `save/`), and files modified within the last 14 days. Flagged items are **locked and unchecked by default**, shown with a **`Contains Save Files`** badge, and the lock is enforced in both the UI and the Rust backend (`src-tauri/src/safety.rs` + `src-tauri/src/quarantine.rs`).
+- **Save-File Shield.** Every candidate folder is inspected before cleanup. GameSweep looks for save extensions (`.sav`, `.ess`, `.skse`, `.sl2`, `.co2`, `.rpgsave`, `.save`, `.srm`, `.mcr`, `.dsv`), save directories (`saves/`, `savegames/`, `savedata/`, `save_data/`, `saved/`, `save/`), and files modified within the last 14 days. Flagged items are **locked and unchecked by default**, shown with a **`Contains Save Files`** badge, and the lock is enforced in both the UI and the Rust backend (`src/core/safety.rs` + `src/core/quarantine.rs`).
 - **Quarantine & Recycle Bin by default.** GameSweep never permanently `rm -rf`s files by default. Cleaned items are moved to **GameSweep Quarantine** (with atomic manifest tracking and **1-click Restore**) or to the **OS Recycle Bin / Trash** (via the Rust `trash` crate).
 - **Cross-library smart.** Steam detection cross-references `libraryfolders.vdf` and `appmanifest_*.acf` across *all* detected Steam libraries, so internal SSD `shadercache/` or `compatdata/` folders for games installed on an SD card or secondary drive are not falsely flagged as orphans.
 
@@ -66,15 +67,17 @@ GameSweep is built around one rule: **reclaim space without risking progress**.
 
 ## Quickstart & Build from Source
 
+GameSweep's UI is written entirely in Rust with [Dioxus 0.7 Desktop](https://dioxuslabs.com/) and [Rust/UI](https://rust-ui.com/) components, styled with [Tailwind CSS v4](https://tailwindcss.com/) compiled via the `@tailwindcss/cli` npm package and embedded into the binary.
+
 ### Prerequisites
 
-- **Node.js 20+**
 - **Rust (stable)** via `rustup` (`rustc` + `cargo`)
-- **Tauri v2 system prerequisites**
-  - **Windows:** Microsoft Edge WebView2 Runtime + MSVC Build Tools (Visual Studio C++ build tools)
-  - **Linux / SteamOS:** WebKit2GTK and appindicator development packages (for example on Debian/Ubuntu/SteamOS: `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, plus the standard Tauri Linux build dependencies)
+- **Node.js 20+** — required for `@tailwindcss/cli` CSS compilation (`npm run css:build`)
+- **Dioxus Desktop OS WebView prerequisites**
+  - **Windows:** Microsoft Edge WebView2 Runtime (preinstalled on current Windows 10/11) + MSVC Build Tools (Visual Studio C++ build tools)
+  - **Linux / SteamOS:** WebKit2GTK and GTK development packages (for example on Debian/Ubuntu/SteamOS: `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libsoup-3.0-dev`, and `libxdo-dev` for Dioxus Desktop keyboard/mouse handling)
 
-> See the official Tauri prerequisites for your OS: https://v2.tauri.app/start/prerequisites/
+> See the official Dioxus Desktop getting-started guide for platform setup: https://dioxuslabs.com/learn/0.7/getting_started
 
 ### Run locally
 
@@ -82,50 +85,60 @@ GameSweep is built around one rule: **reclaim space without risking progress**.
 git clone https://github.com/hatimbenayad/gamesweep.git
 cd gamesweep
 npm install
-npm run tauri dev
+npm run css:build
+cargo run
 ```
 
-### Build a release bundle
+> Run `npm run css:build` after changing Tailwind classes in `.rs` files so the freshly generated `assets/tailwind.css` is embedded on rebuild.
+
+### Build release
 
 ```bash
-npm run tauri build
+npm run css:build
+cargo build --release
 ```
+
+The release binary is produced at `target/release/gamesweep` (or `target/release/gamesweep.exe` on Windows).
 
 ### Verify changes
 
 ```bash
-npm run build
-cargo test --manifest-path src-tauri/Cargo.toml
+npm run css:build
+cargo test
+cargo clippy --all-targets -- -D warnings
 ```
 
 ## Project Structure
 
 ```text
 .
-├── src/                        # React + TypeScript frontend
+├── Cargo.toml                      # Rust crate manifest (library + desktop binary)
+├── package.json                    # Node scripts for Tailwind CSS v4 compilation
+├── tailwind.css                    # Tailwind v4 entry file & theme tokens
+├── assets/
+│   └── tailwind.css                # Compiled CSS embedded via include_str!
+├── src/
+│   ├── main.rs                     # Thin Dioxus Desktop launcher (window size, icon)
+│   ├── lib.rs                      # Library crate root and module exports
+│   ├── app.rs                      # Root App component, state, and scan/clean flows
+│   ├── format.rs                   # Byte/time formatting & squarified treemap layout
 │   ├── components/
-│   │   ├── CandidateList.tsx   # Categorized cleanup candidate list
-│   │   ├── ConfirmCleanModal.tsx
-│   │   ├── QuarantinePanel.tsx # Undo / Restore drawer (quarantine)
-│   │   └── Treemap.tsx         # Squarified space-usage treemap
-│   ├── lib/                    # Frontend utilities
-│   ├── App.tsx                 # App shell and scan/clean flow
-│   ├── main.tsx                # Frontend entry point
-│   ├── types.ts                # Shared UI types
-│   └── index.css               # Styles
-├── src-tauri/                  # Tauri v2 + Rust backend
-│   ├── src/
-│   │   ├── lib.rs              # Tauri command registration
-│   │   ├── main.rs             # Desktop entry point
-│   │   ├── scanner.rs          # Launcher detection & storage scan
-│   │   ├── safety.rs           # Save-File Shield & path safety checks
-│   │   ├── quarantine.rs       # Quarantine, restore, purge, recycle-bin cleanup
-│   │   ├── launchers.rs        # Launcher/library discovery
-│   │   ├── vdf.rs              # Steam VDF parsing
-│   │   └── models.rs           # Shared data models
-│   ├── Cargo.toml
-│   └── tauri.conf.json
-├── package.json
+│   │   ├── mod.rs                  # UI feature component exports
+│   │   ├── treemap.rs              # Visual Storage Breakdown treemap + category rail
+│   │   ├── candidate_list.rs       # Categorized cleanup candidate list
+│   │   ├── confirm_dialog.rs       # Cleanup confirmation dialog
+│   │   └── quarantine_sheet.rs     # Quarantine vault sheet (Restore / Purge)
+│   ├── ui/                         # Rust/UI component library (Button, Dialog, Tabs, ...)
+│   └── core/
+│       ├── mod.rs                  # Core backend module exports
+│       ├── models.rs               # Shared data models
+│       ├── vdf.rs                  # Steam VDF parsing
+│       ├── safety.rs               # Save-File Shield & path safety checks
+│       ├── launchers.rs            # Launcher/library discovery
+│       ├── scanner.rs              # Storage scan & candidate detection
+│       └── quarantine.rs           # Quarantine, restore, purge & recycle-bin cleanup
+├── README.md
+├── CONTRIBUTING.md
 └── LICENSE
 ```
 
