@@ -1,5 +1,8 @@
 use crate::components::candidate_list::CandidateList;
 use crate::components::confirm_dialog::ConfirmDialog;
+use crate::components::onboarding_dialog::{
+    mark_onboarding_completed, should_show_onboarding, OnboardingDialog,
+};
 use crate::components::quarantine_sheet::QuarantineSheet;
 use crate::components::treemap::StorageBreakdown;
 use crate::core::models::{
@@ -21,7 +24,7 @@ use crate::ui::card::{Card, CardAction, CardContent, CardHeader};
 use crate::ui::input::Input;
 use dioxus::prelude::*;
 use icons::{
-    ArchiveRestore, Check, FolderOpen, FolderSearch2, Gamepad2, HardDrive,
+    ArchiveRestore, Check, FolderOpen, FolderSearch2, Gamepad2, HardDrive, Info,
     LoaderCircle, Lock, OctagonAlert, Plus, RefreshCw, Shield, ShieldAlert, ShieldCheck, Sparkles,
     Trash2, TriangleAlert, X,
 };
@@ -353,6 +356,7 @@ pub fn App() -> Element {
 
     let mut show_paste = use_signal(|| false);
     let mut paste_value = use_signal(String::new);
+    let mut onboarding_open = use_signal(should_show_onboarding);
 
     let scanning = *s.scanning.read();
     let candidate_tab = s.candidate_tab.read().clone();
@@ -478,6 +482,14 @@ pub fn App() -> Element {
                     }
 
                     div { class: "flex items-center gap-2",
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Sm,
+                            title: Some("Open the quick-start guide".to_string()),
+                            onclick: move |_| onboarding_open.set(true),
+                            Info { class: Some("size-4".to_string()) }
+                            "Guide"
+                        }
                         Button {
                             variant: ButtonVariant::Outline,
                             size: ButtonSize::Default,
@@ -1133,6 +1145,14 @@ pub fn App() -> Element {
                 },
                 on_purge: move |id: String| {
                     spawn(handle_purge(id, s));
+                },
+            }
+
+            OnboardingDialog {
+                open: onboarding_open(),
+                on_close: move |_| {
+                    mark_onboarding_completed();
+                    onboarding_open.set(false);
                 },
             }
         }
