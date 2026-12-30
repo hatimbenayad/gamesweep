@@ -12,11 +12,12 @@ use dioxus::prelude::*;
 use icons::{Filter, Info, Layers, Lock, SearchX, ShieldAlert, X};
 use tw_merge::tw_merge;
 
-const CATEGORIES: [CleanCategory; 4] = [
+const CATEGORIES: [CleanCategory; 5] = [
     CleanCategory::OrphanedGameFolder,
     CleanCategory::LeftoverMod,
     CleanCategory::DeadShaderCache,
     CleanCategory::OrphanedCompatdata,
+    CleanCategory::Redistributable,
 ];
 
 #[component]

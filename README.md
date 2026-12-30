@@ -61,7 +61,12 @@ GameSweep is built around one rule: **reclaim space without risking progress**.
 | **Epic Games** | `*.item` manifests | Epic install leftovers matched against installed manifests |
 | **Heroic (Epic / GOG)** | `installed.json` (Heroic config) | Heroic-installed Epic and GOG titles |
 | **GOG Galaxy** | `goggame-*.info` manifests | GOG install leftovers matched against installed manifests |
-| **DODI-Repacks** | `DODI-Repacks` root folders (e.g. `C:\Program Files (x86)\DODI-Repacks`, `<Drive>:\DODI-Repacks`, `<Drive>:\Games\DODI-Repacks`) | Installed & leftover DODI-Repacks folders (active executables unchecked by default) |
+| **DODI-Repacks** | `DODI-Repacks` root folders (e.g. `C:\Program Files (x86)\DODI-Repacks`, `<Drive>:\DODI-Repacks`, `<Drive>:\Games\DODI-Repacks`) + Windows Uninstall Registry | Installed & leftover DODI-Repacks folders (active installs unchecked by default) |
+| **FitGirl Repacks** | `FitGirl Repacks` / `FitGirl-Repacks` root folders + Windows Uninstall Registry | Installed & leftover FitGirl folders (active installs unchecked by default) |
+| **Xbox / PC Game Pass** | `<Drive>:\XboxGames` (`MicrosoftGame.config` / `.gamingroot`) | Orphaned Xbox folders + redundant redistributables inside installed titles |
+| **EA App / Ubisoft / Battle.net** | Standard library roots + Windows Uninstall Registry | Installed & leftover game folders (active installs unchecked by default) |
+| **GPU & Crash Caches (Opt-in)** | `%LOCALAPPDATA%\NVIDIA\DXCache`, `GLCache`, `AMD\DxCache`, `CrashDumps`, Linux `~/.cache/mesa_shader_cache` | Opt-in toggle in UI (`GPU & Crash Caches`) |
+| **Duplicate Redistributables** | `_CommonRedist`, `_Redist`, `DirectX`, `vcredist` inside game folders | Flagged under the `Redistributables` category without touching the parent game |
 | **Custom folders** | User-added in the app | Any folder you explicitly add for scanning |
 
 **Platforms:** Windows, Linux, and SteamOS / Steam Deck.

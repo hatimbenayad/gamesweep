@@ -7,9 +7,13 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 use crate::launchers::{
-    build_dodi_detected, build_epic_detected, build_gog_detected, build_steam_detected,
-    discover_dodi_installs, discover_epic_installs, discover_gog_installs, discover_steam_libraries,
-    is_dodi_runtime_folder, normalize_key, EpicInstall, GogInstall, SteamLibrary,
+    build_battlenet_detected, build_dodi_detected, build_ea_detected, build_epic_detected,
+    build_fitgirl_detected, build_gog_detected, build_steam_detected, build_ubisoft_detected,
+    build_xbox_detected, discover_battlenet_installs, discover_dodi_installs, discover_ea_installs,
+    discover_epic_installs, discover_fitgirl_installs, discover_gog_installs,
+    discover_steam_libraries, discover_ubisoft_installs, discover_windows_uninstall_entries,
+    discover_xbox_installs, is_dodi_runtime_folder, normalize_key, EpicInstall, GogInstall,
+    SteamLibrary,
 };
 use crate::models::{
     CandidateItem, CategoryBreakdown, CleanCategory, DetectedLauncher, LauncherKind, ScanRequest,
@@ -36,6 +40,14 @@ pub struct ScanRoots {
     pub epic_installs: Vec<EpicInstall>,
     pub gog_installs: Vec<GogInstall>,
     pub dodi_roots: Vec<PathBuf>,
+    pub fitgirl_roots: Vec<PathBuf>,
+    pub xbox_roots: Vec<PathBuf>,
+    pub ea_roots: Vec<PathBuf>,
+    pub ubisoft_roots: Vec<PathBuf>,
+    pub battlenet_roots: Vec<PathBuf>,
+    pub windows_uninstall_paths: BTreeSet<String>,
+    pub include_gpu_caches: bool,
+    pub gpu_cache_roots: Vec<PathBuf>,
     pub custom_folders: Vec<PathBuf>,
 }
 
@@ -44,12 +56,22 @@ pub fn detect_launchers() -> Result<Vec<DetectedLauncher>, String> {
     let (epic_roots, epic_installs) = discover_epic_installs();
     let (gog_roots, gog_installs) = discover_gog_installs();
     let (dodi_roots, dodi_games) = discover_dodi_installs();
+    let (fitgirl_roots, fitgirl_games) = discover_fitgirl_installs();
+    let (xbox_roots, xbox_games) = discover_xbox_installs();
+    let (ea_roots, ea_games) = discover_ea_installs();
+    let (ubisoft_roots, ubisoft_games) = discover_ubisoft_installs();
+    let (battlenet_roots, battlenet_games) = discover_battlenet_installs();
 
     Ok(vec![
         build_steam_detected(&steam_roots, &steam_libs),
         build_epic_detected(&epic_roots, &epic_installs),
         build_gog_detected(&gog_roots, &gog_installs),
         build_dodi_detected(&dodi_roots, &dodi_games),
+        build_fitgirl_detected(&fitgirl_roots, &fitgirl_games),
+        build_xbox_detected(&xbox_roots, &xbox_games),
+        build_ea_detected(&ea_roots, &ea_games),
+        build_ubisoft_detected(&ubisoft_roots, &ubisoft_games),
+        build_battlenet_detected(&battlenet_roots, &battlenet_games),
     ])
 }
 
@@ -60,6 +82,7 @@ pub fn scan_storage(request: ScanRequest) -> Result<ScanSummary, String> {
     let include_epic = request.include_epic.unwrap_or(true);
     let include_gog = request.include_gog.unwrap_or(true);
     let include_dodi = request.include_dodi.unwrap_or(true);
+    let include_gpu_caches = request.include_gpu_caches.unwrap_or(false);
 
     let (steam_roots, steam_libs) = if include_steam {
         discover_steam_libraries()
@@ -81,12 +104,32 @@ pub fn scan_storage(request: ScanRequest) -> Result<ScanSummary, String> {
     } else {
         (Vec::new(), Vec::new())
     };
+    let (fitgirl_roots, fitgirl_games) = discover_fitgirl_installs();
+    let (xbox_roots, xbox_games) = discover_xbox_installs();
+    let (ea_roots, ea_games) = discover_ea_installs();
+    let (ubisoft_roots, ubisoft_games) = discover_ubisoft_installs();
+    let (battlenet_roots, battlenet_games) = discover_battlenet_installs();
+    let windows_uninstall_paths: BTreeSet<String> = discover_windows_uninstall_entries()
+        .into_iter()
+        .map(|e| normalize_key(&e.install_location))
+        .filter(|k| !k.is_empty())
+        .collect();
+    let gpu_cache_roots = if include_gpu_caches {
+        default_gpu_and_crash_cache_roots()
+    } else {
+        Vec::new()
+    };
 
     let launchers = vec![
         build_steam_detected(&steam_roots, &steam_libs),
         build_epic_detected(&epic_roots, &epic_installs),
         build_gog_detected(&gog_roots, &gog_installs),
         build_dodi_detected(&dodi_roots, &dodi_games),
+        build_fitgirl_detected(&fitgirl_roots, &fitgirl_games),
+        build_xbox_detected(&xbox_roots, &xbox_games),
+        build_ea_detected(&ea_roots, &ea_games),
+        build_ubisoft_detected(&ubisoft_roots, &ubisoft_games),
+        build_battlenet_detected(&battlenet_roots, &battlenet_games),
     ];
 
     let custom_folders = request
@@ -102,6 +145,14 @@ pub fn scan_storage(request: ScanRequest) -> Result<ScanSummary, String> {
         epic_installs,
         gog_installs,
         dodi_roots,
+        fitgirl_roots,
+        xbox_roots,
+        ea_roots,
+        ubisoft_roots,
+        battlenet_roots,
+        windows_uninstall_paths,
+        include_gpu_caches,
+        gpu_cache_roots,
         custom_folders,
     };
 
@@ -142,6 +193,7 @@ fn category_rank(cat: &CleanCategory) -> u8 {
         CleanCategory::LeftoverMod => 1,
         CleanCategory::DeadShaderCache => 2,
         CleanCategory::OrphanedCompatdata => 3,
+        CleanCategory::Redistributable => 4,
     }
 }
 
@@ -188,25 +240,85 @@ pub fn scan_with_roots(roots: &ScanRoots, now: SystemTime) -> Vec<CandidateItem>
     // GOG: scan known GOG roots for orphaned/mod folders
     scan_gog_leftovers(&roots.gog_installs, now, &mut items, &mut seen_paths);
 
-    // DODI-Repacks: surface repack game/leftover folders (active installs unchecked by default)
-    scan_dodi_leftovers(
+    // DODI-Repacks, FitGirl, EA App, Ubisoft Connect, Battle.net
+    scan_standalone_library(
         &roots.dodi_roots,
+        LauncherKind::DodiRepacks,
+        "DODI-Repacks",
         &known_epic_paths,
         &known_gog_paths,
+        &roots.windows_uninstall_paths,
+        now,
+        &mut items,
+        &mut seen_paths,
+    );
+    scan_standalone_library(
+        &roots.fitgirl_roots,
+        LauncherKind::FitGirl,
+        "FitGirl Repacks",
+        &known_epic_paths,
+        &known_gog_paths,
+        &roots.windows_uninstall_paths,
+        now,
+        &mut items,
+        &mut seen_paths,
+    );
+    scan_standalone_library(
+        &roots.ea_roots,
+        LauncherKind::Ea,
+        "EA App",
+        &known_epic_paths,
+        &known_gog_paths,
+        &roots.windows_uninstall_paths,
+        now,
+        &mut items,
+        &mut seen_paths,
+    );
+    scan_standalone_library(
+        &roots.ubisoft_roots,
+        LauncherKind::Ubisoft,
+        "Ubisoft Connect",
+        &known_epic_paths,
+        &known_gog_paths,
+        &roots.windows_uninstall_paths,
+        now,
+        &mut items,
+        &mut seen_paths,
+    );
+    scan_standalone_library(
+        &roots.battlenet_roots,
+        LauncherKind::BattleNet,
+        "Battle.net",
+        &known_epic_paths,
+        &known_gog_paths,
+        &roots.windows_uninstall_paths,
         now,
         &mut items,
         &mut seen_paths,
     );
 
-    let known_dodi_roots: BTreeSet<String> = roots
+    // Xbox / Game Pass
+    scan_xbox_leftovers(&roots.xbox_roots, now, &mut items, &mut seen_paths);
+
+    // Opt-in GPU & Crash Caches
+    if roots.include_gpu_caches {
+        scan_gpu_and_crash_caches(&roots.gpu_cache_roots, now, &mut items, &mut seen_paths);
+    }
+
+    let known_auto_roots: BTreeSet<String> = roots
         .dodi_roots
         .iter()
+        .chain(roots.fitgirl_roots.iter())
+        .chain(roots.xbox_roots.iter())
+        .chain(roots.ea_roots.iter())
+        .chain(roots.ubisoft_roots.iter())
+        .chain(roots.battlenet_roots.iter())
         .map(|p| normalize_key(p))
         .collect();
 
     // Custom folders
     for folder in &roots.custom_folders {
-        if known_dodi_roots.contains(&normalize_key(folder)) {
+        if known_auto_roots.contains(&normalize_key(folder)) {
             continue;
         }
         scan_custom_folder(
@@ -263,6 +375,14 @@ fn scan_steam_library(
                 }
                 let norm = normalize_dir_name(name);
                 if installed_dirs.contains(&norm) {
+                    scan_redistributables_in_game_dir(
+                        &path,
+                        name,
+                        LauncherKind::Steam,
+                        now,
+                        items,
+                        seen_paths,
+                    );
                     continue;
                 }
                 // Skip if this path is a known Epic/GOG install
@@ -630,16 +750,72 @@ fn scan_gog_leftovers(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn scan_dodi_leftovers(
-    dodi_roots: &[PathBuf],
-    known_epic_paths: &BTreeSet<String>,
-    known_gog_paths: &BTreeSet<String>,
+const REDIST_DIR_NAMES: &[&str] = &[
+    "_commonredist",
+    "_redist",
+    "redist",
+    "directx",
+    "directxredist",
+    "vcredist",
+];
+
+fn scan_redistributables_in_game_dir(
+    game_dir: &Path,
+    game_name: &str,
+    launcher: LauncherKind,
     now: SystemTime,
     items: &mut Vec<CandidateItem>,
     seen_paths: &mut BTreeSet<String>,
 ) {
-    for root in dodi_roots {
+    let Ok(entries) = fs::read_dir(game_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+            continue;
+        };
+        let lower = name.trim().to_ascii_lowercase();
+        if !REDIST_DIR_NAMES.contains(&lower.as_str()) {
+            continue;
+        }
+        if !is_safe_candidate_path(&path) {
+            continue;
+        }
+        let reason = format!(
+            "Redundant redistributable installer folder '{}' inside '{}' (safe to remove after first-time setup).",
+            name, game_name
+        );
+        push_candidate(
+            items,
+            seen_paths,
+            &path,
+            format!("{game_name} / {name}"),
+            launcher.clone(),
+            CleanCategory::Redistributable,
+            reason,
+            None,
+            now,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_standalone_library(
+    roots: &[PathBuf],
+    launcher: LauncherKind,
+    launcher_name: &str,
+    known_epic_paths: &BTreeSet<String>,
+    known_gog_paths: &BTreeSet<String>,
+    windows_uninstall_paths: &BTreeSet<String>,
+    now: SystemTime,
+    items: &mut Vec<CandidateItem>,
+    seen_paths: &mut BTreeSet<String>,
+) {
+    for root in roots {
         let Ok(entries) = fs::read_dir(root) else {
             continue;
         };
@@ -667,8 +843,9 @@ fn scan_dodi_leftovers(
 
             if looks_like_mod_leftover(&path) {
                 let reason = format!(
-                    "Folder '{}' in DODI-Repacks library ('{}') looks like mod leftovers.",
+                    "Folder '{}' in {} library ('{}') looks like mod leftovers.",
                     name,
+                    launcher_name,
                     root.to_string_lossy()
                 );
                 push_candidate(
@@ -676,7 +853,7 @@ fn scan_dodi_leftovers(
                     seen_paths,
                     &path,
                     name.to_string(),
-                    LauncherKind::DodiRepacks,
+                    launcher.clone(),
                     CleanCategory::LeftoverMod,
                     reason,
                     None,
@@ -685,16 +862,26 @@ fn scan_dodi_leftovers(
                 continue;
             }
 
+            let in_registry = windows_uninstall_paths.contains(&key);
             let has_executables = contains_executable_files(&path);
-            let reason = if has_executables {
+            let active_install = in_registry || has_executables;
+            let reason = if in_registry {
                 format!(
-                    "Detected in DODI-Repacks library ('{}'). Active game executables present — unchecked by default until you select it.",
+                    "Registered in Windows Uninstall registry under {} ('{}') — active install, unchecked by default.",
+                    launcher_name,
+                    root.to_string_lossy()
+                )
+            } else if has_executables {
+                format!(
+                    "Detected in {} library ('{}'). Active game executables present — unchecked by default until you select it.",
+                    launcher_name,
                     root.to_string_lossy()
                 )
             } else {
                 format!(
-                    "Folder '{}' in DODI-Repacks library ('{}') contains no detected executables or launcher manifest.",
+                    "Folder '{}' in {} library ('{}') contains no detected executables or Windows Uninstall entry.",
                     name,
+                    launcher_name,
                     root.to_string_lossy()
                 )
             };
@@ -703,14 +890,129 @@ fn scan_dodi_leftovers(
                 seen_paths,
                 &path,
                 name.to_string(),
-                LauncherKind::DodiRepacks,
+                launcher.clone(),
                 CleanCategory::OrphanedGameFolder,
                 reason,
                 None,
                 now,
-                !has_executables,
+                !active_install,
             );
         }
+    }
+}
+
+fn scan_xbox_leftovers(
+    xbox_roots: &[PathBuf],
+    now: SystemTime,
+    items: &mut Vec<CandidateItem>,
+    seen_paths: &mut BTreeSet<String>,
+) {
+    for root in xbox_roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            if is_dodi_runtime_folder(name) || is_known_launcher_runtime_folder(name) {
+                continue;
+            }
+            let is_active = path.join("Content").join("MicrosoftGame.config").is_file()
+                || path.join("MicrosoftGame.config").is_file()
+                || path.join(".gamingroot").is_file();
+            if is_active {
+                scan_redistributables_in_game_dir(
+                    &path,
+                    name,
+                    LauncherKind::Xbox,
+                    now,
+                    items,
+                    seen_paths,
+                );
+                continue;
+            }
+            if !is_safe_candidate_path(&path) {
+                continue;
+            }
+            let reason = format!(
+                "Folder '{}' in XboxGames ('{}') has no MicrosoftGame.config manifest.",
+                name,
+                root.to_string_lossy()
+            );
+            push_candidate(
+                items,
+                seen_paths,
+                &path,
+                name.to_string(),
+                LauncherKind::Xbox,
+                CleanCategory::OrphanedGameFolder,
+                reason,
+                None,
+                now,
+            );
+        }
+    }
+}
+
+fn default_gpu_and_crash_cache_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if cfg!(windows) {
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let base = PathBuf::from(local);
+            roots.push(base.join(r"NVIDIA\DXCache"));
+            roots.push(base.join(r"NVIDIA\GLCache"));
+            roots.push(base.join(r"AMD\DxCache"));
+            roots.push(base.join("CrashDumps"));
+            roots.push(base.join(r"UnrealEngine\Common\DerivedDataCache"));
+        }
+    } else if let Some(home) = dirs::home_dir() {
+        roots.push(home.join(".cache/nvidia/GLCache"));
+        roots.push(home.join(".cache/mesa_shader_cache"));
+    }
+    roots.into_iter().filter(|p| p.is_dir()).collect()
+}
+
+fn scan_gpu_and_crash_caches(
+    cache_roots: &[PathBuf],
+    now: SystemTime,
+    items: &mut Vec<CandidateItem>,
+    seen_paths: &mut BTreeSet<String>,
+) {
+    for path in cache_roots {
+        if !path.is_dir() || !is_safe_candidate_path(path) {
+            continue;
+        }
+        let label = path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or("GPU / Crash Cache");
+        let parent_hint = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(OsStr::to_str)
+            .unwrap_or("System");
+        let display = format!("{parent_hint} / {label}");
+        let reason = format!(
+            "Opt-in GPU shader cache or crash dump directory ('{}'). Rebuilt automatically by drivers/games if removed.",
+            path.to_string_lossy()
+        );
+        push_candidate_with_default(
+            items,
+            seen_paths,
+            path,
+            display,
+            LauncherKind::Custom,
+            CleanCategory::DeadShaderCache,
+            reason,
+            None,
+            now,
+            false,
+        );
     }
 }
 
@@ -1091,6 +1393,7 @@ fn make_id(path: &Path, category: &CleanCategory) -> String {
         CleanCategory::LeftoverMod => "leftover_mod",
         CleanCategory::DeadShaderCache => "dead_shader_cache",
         CleanCategory::OrphanedCompatdata => "orphaned_compatdata",
+        CleanCategory::Redistributable => "redistributable",
     });
     let mut hash: u64 = 0xcbf29ce484222325;
     for b in input.as_bytes() {
@@ -1181,6 +1484,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1217,6 +1521,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1250,6 +1555,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1282,6 +1588,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1310,6 +1617,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![custom.clone()],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1337,6 +1645,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![custom.clone()],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1370,6 +1679,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         // Use a fixed "now" close to file creation so recent-mod also applies, but the key is save detection.
@@ -1404,6 +1714,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         // Far future now so the file is not "recent"
@@ -1450,6 +1761,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1492,6 +1804,7 @@ mod tests {
             gog_installs: vec![],
             dodi_roots: vec![],
             custom_folders: vec![],
+            ..ScanRoots::default()
         };
 
         let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -1592,5 +1905,104 @@ mod tests {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].launcher, LauncherKind::DodiRepacks);
         assert!(!items.iter().any(|i| Path::new(&i.path) == redist));
+    }
+
+    #[test]
+    fn fitgirl_and_uninstall_registry_cross_reference() {
+        let tmp = TempDir::new().unwrap();
+        let fg_root = tmp.path().join("FitGirl Repacks");
+        let registered = fg_root.join("Cyberpunk 2077");
+        let orphan = fg_root.join("UninstalledLeftover");
+        fs::create_dir_all(&registered).unwrap();
+        fs::create_dir_all(&orphan).unwrap();
+        write_file(&registered.join("data.bin"), "x");
+        write_file(&orphan.join("readme.txt"), "old");
+
+        let mut reg_paths = BTreeSet::new();
+        reg_paths.insert(normalize_key(&registered));
+
+        let roots = ScanRoots {
+            fitgirl_roots: vec![fg_root],
+            windows_uninstall_paths: reg_paths,
+            ..ScanRoots::default()
+        };
+
+        let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
+        let items = scan_with_roots(&roots, now);
+
+        let reg_item = items
+            .iter()
+            .find(|i| Path::new(&i.path) == registered)
+            .expect("registered FitGirl game should appear");
+        assert_eq!(reg_item.launcher, LauncherKind::FitGirl);
+        assert!(!reg_item.selected_by_default);
+        assert!(reg_item.reason.contains("Windows Uninstall registry"));
+
+        let orphan_item = items
+            .iter()
+            .find(|i| Path::new(&i.path) == orphan)
+            .expect("unregistered leftover without executables should appear");
+        assert_eq!(orphan_item.launcher, LauncherKind::FitGirl);
+        assert!(orphan_item.selected_by_default);
+    }
+
+    #[test]
+    fn opt_in_gpu_and_crash_caches_only_scan_when_enabled() {
+        let tmp = TempDir::new().unwrap();
+        let dxcache = tmp.path().join("NVIDIA/DXCache");
+        fs::create_dir_all(&dxcache).unwrap();
+        write_file(&dxcache.join("shader.bin"), "12345");
+
+        let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+        let disabled = ScanRoots {
+            include_gpu_caches: false,
+            gpu_cache_roots: vec![dxcache.clone()],
+            ..ScanRoots::default()
+        };
+        assert!(scan_with_roots(&disabled, now).is_empty());
+
+        let enabled = ScanRoots {
+            include_gpu_caches: true,
+            gpu_cache_roots: vec![dxcache.clone()],
+            ..ScanRoots::default()
+        };
+        let items = scan_with_roots(&enabled, now);
+        let cache_item = items
+            .iter()
+            .find(|i| Path::new(&i.path) == dxcache)
+            .expect("opt-in DXCache should be detected");
+        assert_eq!(cache_item.category, CleanCategory::DeadShaderCache);
+        assert!(!cache_item.selected_by_default);
+    }
+
+    #[test]
+    fn duplicate_redistributables_detected_inside_installed_steam_game() {
+        let tmp = TempDir::new().unwrap();
+        let lib = tmp.path().join("SteamLibrary");
+        let game = lib.join("steamapps/common/Elden Ring");
+        let redist = game.join("_CommonRedist");
+        fs::create_dir_all(&redist).unwrap();
+        write_file(&game.join("eldenring.exe"), "bin");
+        write_file(&redist.join("vcredist_x64.exe"), "installer");
+
+        let roots = ScanRoots {
+            steam_libraries: vec![SteamLibrary {
+                path: lib.clone(),
+                manifests: vec![make_manifest("1245620", "Elden Ring", "ELDEN RING")],
+            }],
+            ..ScanRoots::default()
+        };
+
+        let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
+        let items = scan_with_roots(&roots, now);
+
+        assert!(!items.iter().any(|i| Path::new(&i.path) == game));
+        let redist_item = items
+            .iter()
+            .find(|i| Path::new(&i.path) == redist)
+            .expect("_CommonRedist should be flagged as Redistributable");
+        assert_eq!(redist_item.category, CleanCategory::Redistributable);
+        assert_eq!(redist_item.launcher, LauncherKind::Steam);
     }
 }
