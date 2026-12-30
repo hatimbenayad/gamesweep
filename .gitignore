@@ -1,0 +1,26 @@
+# Local agent workspace skills
+.agents/
+
+# Dependencies
+node_modules/
+
+# Frontend build outputs
+dist/
+dist-ssr/
+*.local
+
+# Rust / Tauri build artifacts
+src-tauri/target/
+src-tauri/WixTools/
+*.rs.bk
+
+# Environment & Logs
+.env
+.env.*
+*.log
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
