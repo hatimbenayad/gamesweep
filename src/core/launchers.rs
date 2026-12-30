@@ -484,6 +484,98 @@ pub fn build_gog_detected(roots: &[PathBuf], installs: &[GogInstall]) -> Detecte
     }
 }
 
+const DODI_SKIP_FOLDERS: &[&str] = &[
+    "_redist",
+    "_commonredist",
+    "directx",
+    "directxredist",
+    "launcher",
+    ".egstore",
+    "!downloads",
+];
+
+pub fn dodi_root_candidates() -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    if cfg!(windows) {
+        if let Ok(pfx86) = std::env::var("ProgramFiles(x86)") {
+            candidates.push(PathBuf::from(pfx86).join("DODI-Repacks"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            candidates.push(PathBuf::from(pf).join("DODI-Repacks"));
+        }
+        candidates.push(PathBuf::from(r"C:\Program Files (x86)\DODI-Repacks"));
+        candidates.push(PathBuf::from(r"C:\Program Files\DODI-Repacks"));
+        for drive in 'C'..='Z' {
+            let root = PathBuf::from(format!("{drive}:\\"));
+            candidates.push(root.join("DODI-Repacks"));
+            candidates.push(root.join(r"Games\DODI-Repacks"));
+        }
+    } else if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join("DODI-Repacks"));
+        candidates.push(home.join("Games/DODI-Repacks"));
+        candidates.push(home.join(".wine/drive_c/Program Files (x86)/DODI-Repacks"));
+    }
+
+    dedup_paths(candidates)
+}
+
+pub fn is_dodi_runtime_folder(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    DODI_SKIP_FOLDERS.contains(&lower.as_str())
+}
+
+pub fn discover_dodi_installs_in(candidate_roots: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let detected_roots = dedup_paths(
+        candidate_roots
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect(),
+    );
+    let mut game_dirs = Vec::new();
+    for root in &detected_roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if is_dodi_runtime_folder(name) {
+                continue;
+            }
+            game_dirs.push(path);
+        }
+    }
+    (detected_roots, dedup_paths(game_dirs))
+}
+
+pub fn discover_dodi_installs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    discover_dodi_installs_in(&dodi_root_candidates())
+}
+
+pub fn build_dodi_detected(roots: &[PathBuf], game_dirs: &[PathBuf]) -> DetectedLauncher {
+    DetectedLauncher {
+        kind: LauncherKind::DodiRepacks,
+        label: "DODI-Repacks".to_string(),
+        root_path: roots
+            .first()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        library_paths: roots
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect(),
+        installed_count: game_dirs.len(),
+        detected: !roots.is_empty(),
+    }
+}
+
 pub fn normalize_path(path: &Path) -> PathBuf {
     // Normalize without requiring the path to exist; strip trailing separators.
     let s = path.to_string_lossy().to_string();
@@ -517,4 +609,45 @@ fn dedup_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn discover_dodi_installs_in_detects_games_and_skips_runtime_folders() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("DODI-Repacks");
+        let game = root.join("Split Fiction");
+        let redist = root.join("_Redist");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&redist).unwrap();
+        let missing = tmp.path().join("Missing");
+
+        let (roots, games) = discover_dodi_installs_in(&[root.clone(), root.clone(), missing]);
+        assert_eq!(roots, vec![normalize_path(&root)]);
+        assert_eq!(games, vec![normalize_path(&game)]);
+    }
+
+    #[test]
+    fn build_dodi_detected_reports_roots_and_game_count() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("DODI-Repacks");
+        let game = root.join("Split Fiction");
+        let detected = build_dodi_detected(std::slice::from_ref(&root), &[game]);
+        assert_eq!(detected.kind, LauncherKind::DodiRepacks);
+        assert_eq!(detected.label, "DODI-Repacks");
+        assert_eq!(detected.root_path, root.to_string_lossy().to_string());
+        assert_eq!(detected.library_paths, vec![root.to_string_lossy().to_string()]);
+        assert_eq!(detected.installed_count, 1);
+        assert!(detected.detected);
+
+        let empty = build_dodi_detected(&[], &[]);
+        assert!(!empty.detected);
+        assert_eq!(empty.installed_count, 0);
+        assert!(empty.root_path.is_empty());
+        assert!(empty.library_paths.is_empty());
+    }
 }

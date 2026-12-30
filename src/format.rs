@@ -191,6 +191,7 @@ pub fn launcher_label(kind: &LauncherKind) -> &'static str {
         LauncherKind::Steam => "Steam",
         LauncherKind::Epic => "Epic",
         LauncherKind::Gog => "GOG",
+        LauncherKind::DodiRepacks => "DODI-Repacks",
         LauncherKind::Custom => "Custom",
     }
 }
