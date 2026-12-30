@@ -44,6 +44,7 @@ struct AppSignals {
     quarantine_loading: Signal<bool>,
     scanning: Signal<bool>,
     custom_folders: Signal<Vec<String>>,
+    include_gpu_caches: Signal<bool>,
     manual_rescan: Signal<u64>,
     scan_gen: Signal<u64>,
     selected_ids: Signal<Vec<String>>,
@@ -109,7 +110,7 @@ async fn refresh_quarantine_only(mut s: AppSignals) {
     }
 }
 
-async fn run_full_scan(folders: Vec<String>, mut s: AppSignals) {
+async fn run_full_scan(folders: Vec<String>, include_gpu_caches: bool, mut s: AppSignals) {
     let gen = s.scan_gen.peek().saturating_add(1);
     s.scan_gen.set(gen);
     s.scanning.set(true);
@@ -117,6 +118,7 @@ async fn run_full_scan(folders: Vec<String>, mut s: AppSignals) {
     let det_res = detect_launchers_async().await;
     let req = ScanRequest {
         custom_folders: folders,
+        include_gpu_caches: Some(include_gpu_caches),
         ..ScanRequest::default()
     };
     let scan_res = scan_storage_async(req).await;
@@ -323,6 +325,7 @@ pub fn App() -> Element {
         quarantine_loading: use_signal(|| true),
         scanning: use_signal(|| true),
         custom_folders: use_signal(Vec::new),
+        include_gpu_caches: use_signal(|| false),
         manual_rescan: use_signal(|| 0),
         scan_gen: use_signal(|| 0),
         selected_ids: use_signal(Vec::new),
@@ -343,8 +346,9 @@ pub fn App() -> Element {
 
     use_effect(move || {
         let folders = s.custom_folders.read().clone();
+        let include_gpu = *s.include_gpu_caches.read();
         let _manual_tick = *s.manual_rescan.read();
-        spawn(run_full_scan(folders, s));
+        spawn(run_full_scan(folders, include_gpu, s));
     });
 
     let mut show_paste = use_signal(|| false);
@@ -355,6 +359,7 @@ pub fn App() -> Element {
     let selected_ids = s.selected_ids.read().clone();
     let unlocked_ids = s.unlocked_ids.read().clone();
     let custom_folders = s.custom_folders.read().clone();
+    let include_gpu_caches = *s.include_gpu_caches.read();
     let clean_mode = s.clean_mode.read().clone();
     let confirm_open = *s.confirm_open.read();
     let cleaning = *s.cleaning.read();
@@ -423,7 +428,7 @@ pub fn App() -> Element {
         LauncherKind::DodiRepacks,
     ];
     for l in &merged_launchers {
-        if !launcher_order.contains(&l.kind) {
+        if l.detected && !launcher_order.contains(&l.kind) {
             launcher_order.push(l.kind.clone());
         }
     }
@@ -658,6 +663,18 @@ pub fn App() -> Element {
                             }
 
                             div { class: "ml-auto flex flex-wrap items-center gap-2",
+                                Button {
+                                    variant: if include_gpu_caches { ButtonVariant::Secondary } else { ButtonVariant::Ghost },
+                                    size: ButtonSize::Sm,
+                                    title: Some("Opt-in scan of NVIDIA/AMD shader caches and CrashDumps".to_string()),
+                                    onclick: move |_| {
+                                        let mut sig = s.include_gpu_caches;
+                                        let next = !*sig.peek();
+                                        sig.set(next);
+                                    },
+                                    Sparkles { class: Some("size-3.5".to_string()) }
+                                    if include_gpu_caches { "GPU & Crash Caches: On" } else { "GPU & Crash Caches: Off" }
+                                }
                                 Button {
                                     variant: ButtonVariant::Outline,
                                     size: ButtonSize::Sm,

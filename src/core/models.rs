@@ -7,6 +7,11 @@ pub enum LauncherKind {
     Epic,
     Gog,
     DodiRepacks,
+    FitGirl,
+    Xbox,
+    Ea,
+    Ubisoft,
+    BattleNet,
     Custom,
 }
 
@@ -17,6 +22,7 @@ pub enum CleanCategory {
     LeftoverMod,
     DeadShaderCache,
     OrphanedCompatdata,
+    Redistributable,
 }
 
 impl CleanCategory {
@@ -26,6 +32,7 @@ impl CleanCategory {
             CleanCategory::LeftoverMod => "Leftover Mod",
             CleanCategory::DeadShaderCache => "Dead Shader Cache",
             CleanCategory::OrphanedCompatdata => "Orphaned Compatdata",
+            CleanCategory::Redistributable => "Redistributable",
         }
     }
 }
@@ -85,6 +92,8 @@ pub struct ScanRequest {
     pub include_gog: Option<bool>,
     #[serde(default)]
     pub include_dodi: Option<bool>,
+    #[serde(default)]
+    pub include_gpu_caches: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
