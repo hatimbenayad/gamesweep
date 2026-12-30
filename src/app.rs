@@ -407,7 +407,7 @@ pub fn App() -> Element {
     let (sel_num, sel_unit) = format_gb_parts(selected_bytes);
     let (reclaimed_now_num, reclaimed_now_unit) = format_gb_parts(*s.reclaimed_display.read());
 
-    // Launchers: always show Steam, Epic, GOG plus any additional detected kinds.
+    // Launchers: always show Steam, Epic, GOG, and DODI-Repacks plus any additional detected kinds.
     let merged_launchers: Vec<DetectedLauncher> = if launchers_list.is_empty() {
         summary_opt
             .as_ref()
@@ -420,6 +420,7 @@ pub fn App() -> Element {
         LauncherKind::Steam,
         LauncherKind::Epic,
         LauncherKind::Gog,
+        LauncherKind::DodiRepacks,
     ];
     for l in &merged_launchers {
         if !launcher_order.contains(&l.kind) {

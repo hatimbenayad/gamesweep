@@ -61,6 +61,7 @@ GameSweep is built around one rule: **reclaim space without risking progress**.
 | **Epic Games** | `*.item` manifests | Epic install leftovers matched against installed manifests |
 | **Heroic (Epic / GOG)** | `installed.json` (Heroic config) | Heroic-installed Epic and GOG titles |
 | **GOG Galaxy** | `goggame-*.info` manifests | GOG install leftovers matched against installed manifests |
+| **DODI-Repacks** | `DODI-Repacks` root folders (e.g. `C:\Program Files (x86)\DODI-Repacks`, `<Drive>:\DODI-Repacks`, `<Drive>:\Games\DODI-Repacks`) | Installed & leftover DODI-Repacks folders (active executables unchecked by default) |
 | **Custom folders** | User-added in the app | Any folder you explicitly add for scanning |
 
 **Platforms:** Windows, Linux, and SteamOS / Steam Deck.

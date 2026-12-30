@@ -7,9 +7,9 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 use crate::launchers::{
-    build_epic_detected, build_gog_detected, build_steam_detected, discover_epic_installs,
-    discover_gog_installs, discover_steam_libraries, normalize_key, EpicInstall, GogInstall,
-    SteamLibrary,
+    build_dodi_detected, build_epic_detected, build_gog_detected, build_steam_detected,
+    discover_dodi_installs, discover_epic_installs, discover_gog_installs, discover_steam_libraries,
+    is_dodi_runtime_folder, normalize_key, EpicInstall, GogInstall, SteamLibrary,
 };
 use crate::models::{
     CandidateItem, CategoryBreakdown, CleanCategory, DetectedLauncher, LauncherKind, ScanRequest,
@@ -30,11 +30,12 @@ const LAUNCHER_RUNTIME_FOLDERS: &[&str] = &[
     ".egstore",
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ScanRoots {
     pub steam_libraries: Vec<SteamLibrary>,
     pub epic_installs: Vec<EpicInstall>,
     pub gog_installs: Vec<GogInstall>,
+    pub dodi_roots: Vec<PathBuf>,
     pub custom_folders: Vec<PathBuf>,
 }
 
@@ -42,11 +43,13 @@ pub fn detect_launchers() -> Result<Vec<DetectedLauncher>, String> {
     let (steam_roots, steam_libs) = discover_steam_libraries();
     let (epic_roots, epic_installs) = discover_epic_installs();
     let (gog_roots, gog_installs) = discover_gog_installs();
+    let (dodi_roots, dodi_games) = discover_dodi_installs();
 
     Ok(vec![
         build_steam_detected(&steam_roots, &steam_libs),
         build_epic_detected(&epic_roots, &epic_installs),
         build_gog_detected(&gog_roots, &gog_installs),
+        build_dodi_detected(&dodi_roots, &dodi_games),
     ])
 }
 
@@ -56,6 +59,7 @@ pub fn scan_storage(request: ScanRequest) -> Result<ScanSummary, String> {
     let include_steam = request.include_steam.unwrap_or(true);
     let include_epic = request.include_epic.unwrap_or(true);
     let include_gog = request.include_gog.unwrap_or(true);
+    let include_dodi = request.include_dodi.unwrap_or(true);
 
     let (steam_roots, steam_libs) = if include_steam {
         discover_steam_libraries()
@@ -72,11 +76,17 @@ pub fn scan_storage(request: ScanRequest) -> Result<ScanSummary, String> {
     } else {
         (Vec::new(), Vec::new())
     };
+    let (dodi_roots, dodi_games) = if include_dodi {
+        discover_dodi_installs()
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     let launchers = vec![
         build_steam_detected(&steam_roots, &steam_libs),
         build_epic_detected(&epic_roots, &epic_installs),
         build_gog_detected(&gog_roots, &gog_installs),
+        build_dodi_detected(&dodi_roots, &dodi_games),
     ];
 
     let custom_folders = request
@@ -91,6 +101,7 @@ pub fn scan_storage(request: ScanRequest) -> Result<ScanSummary, String> {
         steam_libraries: steam_libs,
         epic_installs,
         gog_installs,
+        dodi_roots,
         custom_folders,
     };
 
@@ -177,8 +188,27 @@ pub fn scan_with_roots(roots: &ScanRoots, now: SystemTime) -> Vec<CandidateItem>
     // GOG: scan known GOG roots for orphaned/mod folders
     scan_gog_leftovers(&roots.gog_installs, now, &mut items, &mut seen_paths);
 
+    // DODI-Repacks: surface repack game/leftover folders (active installs unchecked by default)
+    scan_dodi_leftovers(
+        &roots.dodi_roots,
+        &known_epic_paths,
+        &known_gog_paths,
+        now,
+        &mut items,
+        &mut seen_paths,
+    );
+
+    let known_dodi_roots: BTreeSet<String> = roots
+        .dodi_roots
+        .iter()
+        .map(|p| normalize_key(p))
+        .collect();
+
     // Custom folders
     for folder in &roots.custom_folders {
+        if known_dodi_roots.contains(&normalize_key(folder)) {
+            continue;
+        }
         scan_custom_folder(
             folder,
             &roots.steam_libraries,
@@ -601,6 +631,111 @@ fn scan_gog_leftovers(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn scan_dodi_leftovers(
+    dodi_roots: &[PathBuf],
+    known_epic_paths: &BTreeSet<String>,
+    known_gog_paths: &BTreeSet<String>,
+    now: SystemTime,
+    items: &mut Vec<CandidateItem>,
+    seen_paths: &mut BTreeSet<String>,
+) {
+    for root in dodi_roots {
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            if is_dodi_runtime_folder(name) || is_known_launcher_runtime_folder(name) {
+                continue;
+            }
+            let key = normalize_key(&path);
+            if known_epic_paths.contains(&key) || known_gog_paths.contains(&key) {
+                continue;
+            }
+            if has_gog_info(&path) || has_appmanifest(&path) || path.join("steamapps").is_dir() {
+                continue;
+            }
+            if !is_safe_candidate_path(&path) {
+                continue;
+            }
+
+            if looks_like_mod_leftover(&path) {
+                let reason = format!(
+                    "Folder '{}' in DODI-Repacks library ('{}') looks like mod leftovers.",
+                    name,
+                    root.to_string_lossy()
+                );
+                push_candidate(
+                    items,
+                    seen_paths,
+                    &path,
+                    name.to_string(),
+                    LauncherKind::DodiRepacks,
+                    CleanCategory::LeftoverMod,
+                    reason,
+                    None,
+                    now,
+                );
+                continue;
+            }
+
+            let has_executables = contains_executable_files(&path);
+            let reason = if has_executables {
+                format!(
+                    "Detected in DODI-Repacks library ('{}'). Active game executables present — unchecked by default until you select it.",
+                    root.to_string_lossy()
+                )
+            } else {
+                format!(
+                    "Folder '{}' in DODI-Repacks library ('{}') contains no detected executables or launcher manifest.",
+                    name,
+                    root.to_string_lossy()
+                )
+            };
+            push_candidate_with_default(
+                items,
+                seen_paths,
+                &path,
+                name.to_string(),
+                LauncherKind::DodiRepacks,
+                CleanCategory::OrphanedGameFolder,
+                reason,
+                None,
+                now,
+                !has_executables,
+            );
+        }
+    }
+}
+
+fn contains_executable_files(path: &Path) -> bool {
+    const EXE_EXTENSIONS: &[&str] = &["exe", "bat", "cmd", "msi"];
+    for entry in WalkDir::new(path)
+        .follow_links(false)
+        .max_depth(5)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        if let Some(ext) = entry.path().extension().and_then(OsStr::to_str) {
+            let lower = ext.to_ascii_lowercase();
+            if EXE_EXTENSIONS.iter().any(|e| *e == lower) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments)]
 fn scan_custom_folder(
     folder: &Path,
     steam_libraries: &[SteamLibrary],
@@ -707,7 +842,10 @@ fn scan_custom_folder(
             continue;
         }
 
-        // Skip active games
+        // Skip runtime/redistributable helper folders & active games
+        if is_dodi_runtime_folder(name) || is_known_launcher_runtime_folder(name) {
+            continue;
+        }
         if has_gog_info(&path) {
             continue;
         }
@@ -853,6 +991,33 @@ fn push_candidate(
     app_id: Option<String>,
     now: SystemTime,
 ) {
+    push_candidate_with_default(
+        items,
+        seen_paths,
+        path,
+        name,
+        launcher,
+        category,
+        reason,
+        app_id,
+        now,
+        true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_candidate_with_default(
+    items: &mut Vec<CandidateItem>,
+    seen_paths: &mut BTreeSet<String>,
+    path: &Path,
+    name: String,
+    launcher: LauncherKind,
+    category: CleanCategory,
+    reason: String,
+    app_id: Option<String>,
+    now: SystemTime,
+    allow_auto_select: bool,
+) {
     let key = normalize_key(path);
     if key.is_empty() || !seen_paths.insert(key) {
         return;
@@ -863,7 +1028,7 @@ fn push_candidate(
 
     let (size_bytes, file_count, last_modified_epoch_ms) = compute_dir_stats(path);
     let save_shield = inspect_save_shield_at(path, now, 14);
-    let selected_by_default = !save_shield.locked;
+    let selected_by_default = allow_auto_select && !save_shield.locked;
     let id = make_id(path, &category);
 
     items.push(CandidateItem {
@@ -1014,6 +1179,7 @@ mod tests {
             }],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1049,6 +1215,7 @@ mod tests {
             }],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1081,6 +1248,7 @@ mod tests {
             }],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1112,6 +1280,7 @@ mod tests {
                 display_name: "Fortnite".to_string(),
             }],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1139,6 +1308,7 @@ mod tests {
             steam_libraries: vec![],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![custom.clone()],
         };
 
@@ -1165,6 +1335,7 @@ mod tests {
             steam_libraries: vec![],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![custom.clone()],
         };
 
@@ -1197,6 +1368,7 @@ mod tests {
             }],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1230,6 +1402,7 @@ mod tests {
             }],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1275,6 +1448,7 @@ mod tests {
             ],
             epic_installs: vec![],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1316,6 +1490,7 @@ mod tests {
                 display_name: "Fortnite".to_string(),
             }],
             gog_installs: vec![],
+            dodi_roots: vec![],
             custom_folders: vec![],
         };
 
@@ -1327,5 +1502,95 @@ mod tests {
             assert!(!items.iter().any(|i| Path::new(&i.path) == path), "should skip {name}");
         }
         assert!(items.iter().any(|i| Path::new(&i.path) == orphan));
+    }
+
+    #[test]
+    fn dodi_repacks_detects_game_with_executables_unchecked_by_default() {
+        let tmp = TempDir::new().unwrap();
+        let dodi_root = tmp.path().join("DODI-Repacks");
+        let game = dodi_root.join("Split Fiction");
+        let leftover = dodi_root.join("EmptyLeftover");
+        fs::create_dir_all(game.join("Split/Binaries/Win64")).unwrap();
+        fs::create_dir_all(&leftover).unwrap();
+        write_file(&game.join("Split/Binaries/Win64/SplitFiction.exe"), "bin");
+        write_file(&leftover.join("readme.txt"), "old");
+
+        let roots = ScanRoots {
+            dodi_roots: vec![dodi_root],
+            ..ScanRoots::default()
+        };
+
+        let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
+        let items = scan_with_roots(&roots, now);
+
+        let split_item = items
+            .iter()
+            .find(|i| Path::new(&i.path) == game)
+            .expect("Split Fiction should be detected in DODI-Repacks");
+        assert_eq!(split_item.launcher, LauncherKind::DodiRepacks);
+        assert_eq!(split_item.category, CleanCategory::OrphanedGameFolder);
+        assert!(!split_item.save_shield.locked);
+        assert!(!split_item.selected_by_default);
+
+        let empty_item = items
+            .iter()
+            .find(|i| Path::new(&i.path) == leftover)
+            .expect("leftover folder without executables should be detected");
+        assert_eq!(empty_item.launcher, LauncherKind::DodiRepacks);
+        assert!(empty_item.selected_by_default);
+    }
+
+    #[test]
+    fn dodi_repacks_respects_save_shield_when_saves_or_recent_exist() {
+        let tmp = TempDir::new().unwrap();
+        let dodi_root = tmp.path().join("DODI-Repacks");
+        let game = dodi_root.join("Split Fiction");
+        fs::create_dir_all(game.join("saves")).unwrap();
+        write_file(&game.join("SplitFiction.exe"), "bin");
+        write_file(&game.join("saves/slot1.sav"), "save");
+
+        let roots = ScanRoots {
+            dodi_roots: vec![dodi_root],
+            ..ScanRoots::default()
+        };
+
+        let now = SystemTime::now();
+        let items = scan_with_roots(&roots, now);
+        let split_item = items
+            .iter()
+            .find(|i| Path::new(&i.path) == game)
+            .expect("Split Fiction should be detected");
+        assert!(split_item.save_shield.locked);
+        assert_eq!(split_item.save_shield.badge.as_deref(), Some("Contains Save Files"));
+        assert!(!split_item.selected_by_default);
+    }
+
+    #[test]
+    fn dodi_repacks_skips_runtime_folders_and_deduplicates_with_custom_folder() {
+        let tmp = TempDir::new().unwrap();
+        let dodi_root = tmp.path().join("DODI-Repacks");
+        let game = dodi_root.join("Split Fiction");
+        let redist = dodi_root.join("_Redist");
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(&redist).unwrap();
+        write_file(&game.join("SplitFiction.exe"), "bin");
+        write_file(&redist.join("vcredist_x64.exe"), "bin");
+
+        let roots = ScanRoots {
+            dodi_roots: vec![dodi_root.clone()],
+            custom_folders: vec![dodi_root],
+            ..ScanRoots::default()
+        };
+
+        let now = SystemTime::now() + std::time::Duration::from_secs(30 * 24 * 60 * 60);
+        let items = scan_with_roots(&roots, now);
+
+        let matches: Vec<_> = items
+            .iter()
+            .filter(|i| Path::new(&i.path) == game)
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].launcher, LauncherKind::DodiRepacks);
+        assert!(!items.iter().any(|i| Path::new(&i.path) == redist));
     }
 }

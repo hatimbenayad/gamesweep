@@ -6,6 +6,7 @@ pub enum LauncherKind {
     Steam,
     Epic,
     Gog,
+    DodiRepacks,
     Custom,
 }
 
@@ -82,6 +83,8 @@ pub struct ScanRequest {
     pub include_steam: Option<bool>,
     pub include_epic: Option<bool>,
     pub include_gog: Option<bool>,
+    #[serde(default)]
+    pub include_dodi: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
