@@ -96,3 +96,81 @@ pub struct ScanSummary {
     pub categories: Vec<CategoryBreakdown>,
     pub items: Vec<CandidateItem>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum CleanMode {
+    #[default]
+    Quarantine,
+    RecycleBin,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanTargetInput {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub launcher: LauncherKind,
+    pub category: CleanCategory,
+    pub size_bytes: u64,
+    pub allow_save_override: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanRequest {
+    pub items: Vec<CleanTargetInput>,
+    pub mode: CleanMode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantineEntry {
+    pub id: String,
+    pub item_id: String,
+    pub name: String,
+    pub original_path: String,
+    pub quarantine_path: String,
+    pub launcher: LauncherKind,
+    pub category: CleanCategory,
+    pub size_bytes: u64,
+    pub quarantined_at: String,
+    pub save_shield_locked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanFailure {
+    pub path: String,
+    pub name: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanResult {
+    pub mode: CleanMode,
+    pub cleaned_count: usize,
+    pub reclaimed_bytes: u64,
+    pub quarantined_items: Vec<QuarantineEntry>,
+    pub failures: Vec<CleanFailure>,
+    pub total_quarantine_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantineStatus {
+    pub quarantine_dir: String,
+    pub total_bytes: u64,
+    pub entries: Vec<QuarantineEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreResult {
+    pub id: String,
+    pub name: String,
+    pub restored_path: String,
+    pub size_bytes: u64,
+}

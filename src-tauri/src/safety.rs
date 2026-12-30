@@ -186,7 +186,13 @@ pub fn is_safe_candidate_path(path: &Path) -> bool {
 fn normalize_for_compare(path: &Path) -> String {
     // Best-effort normalization without filesystem access.
     // On Windows, compare case-insensitively and normalize slashes.
-    let s = path.to_string_lossy().replace('/', "\\");
+    let mut s = path.to_string_lossy().replace('/', "\\");
+    // Strip Windows verbatim prefixes so \\?\C:\... compares like C:\...
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        s = format!(r"\\{}", rest);
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_string();
+    }
     let trimmed = s.trim_end_matches('\\').to_string();
     if cfg!(windows) {
         trimmed.to_ascii_lowercase()
@@ -380,6 +386,14 @@ mod tests {
             assert!(!is_safe_candidate_path(Path::new("/usr/lib")));
             assert!(!is_safe_candidate_path(Path::new("/etc/passwd")));
             assert!(!is_safe_candidate_path(Path::new("/Applications")));
+        }
+    }
+
+    #[test]
+    fn rejects_windows_verbatim_forbidden_paths() {
+        if cfg!(windows) {
+            assert!(!is_safe_candidate_path(Path::new(r"\\?\C:\Windows")));
+            assert!(!is_safe_candidate_path(Path::new(r"\\?\C:\Windows\System32")));
         }
     }
 }

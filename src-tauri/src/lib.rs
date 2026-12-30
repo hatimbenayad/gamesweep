@@ -1,5 +1,6 @@
 pub mod launchers;
 pub mod models;
+pub mod quarantine;
 pub mod safety;
 pub mod scanner;
 pub mod vdf;
@@ -28,7 +29,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             health_check,
             detect_launchers,
-            scan_storage
+            scan_storage,
+            quarantine::clean_items_command,
+            quarantine::list_quarantine_command,
+            quarantine::restore_quarantine_item_command,
+            quarantine::purge_quarantine_item_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
